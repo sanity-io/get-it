@@ -6,167 +6,158 @@ import {getRetryDelay, isRetryableRequest} from '../src/middleware/retry'
 
 const baseUrl = 'http://localhost:9980/req-test'
 
-/**
- * Tests that rely on `res.destroy()` producing application-visible network errors
- * only work outside browsers. Browsers transparently retry TCP resets per the
- * Fetch spec (the network stack retries before our code sees an error), making
- * retry-middleware behavior untestable for server-initiated connection closures.
- */
-const canTestNetworkErrors = !('document' in globalThis)
+// Native fetch may retry connection resets internally, so inject the failures
+// to make every attempt visible to the retry middleware in every runtime.
+function createFailingFetch(failures = Infinity) {
+  let attempts = 0
+  const error = new TypeError('fetch failed')
+  const fetch: FetchFunction = async () => {
+    attempts++
+    if (attempts <= failures) throw error
+    return new Response(null, {status: 200})
+  }
+  return {
+    fetch,
+    error,
+    get attempts() {
+      return attempts
+    },
+  }
+}
 
 describe('retry middleware', {timeout: 15000}, () => {
-  it.runIf(canTestNetworkErrors)('retries on network error and succeeds', async () => {
+  it('retries on network error and succeeds', async () => {
+    const fake = createFailingFetch(1)
     const request = createRequester({
       base: baseUrl,
+      fetch: fake.fetch,
       httpErrors: false,
       middleware: [retry({retryDelay: () => 50})],
     })
-    const res = await request(`/fail?uuid=${Math.random()}&n=2`)
+    const res = await request('/fail')
     expect(res.status).toBe(200)
+    expect(fake.attempts).toBe(2)
   })
 
-  it.runIf(canTestNetworkErrors)('respects maxRetries', async () => {
+  it('respects maxRetries', async () => {
+    const fake = createFailingFetch()
     const request = createRequester({
       base: baseUrl,
+      fetch: fake.fetch,
       httpErrors: false,
       middleware: [retry({maxRetries: 1, retryDelay: () => 10})],
     })
-    await expect(request('/permafail')).rejects.toThrow()
+    await expect(request('/fail')).rejects.toBe(fake.error)
+    expect(fake.attempts).toBe(2)
   })
 
-  it.runIf(canTestNetworkErrors)('per-request maxRetries of 0 disables retries', async () => {
-    let attempts = 0
+  it('per-request maxRetries of 0 disables retries', async () => {
+    const fake = createFailingFetch(1)
     const request = createRequester({
       base: baseUrl,
+      fetch: fake.fetch,
       httpErrors: false,
-      middleware: [
-        retry({maxRetries: 5, retryDelay: () => 10}),
-        async (opts, next) => {
-          attempts++
-          return next(opts)
-        },
-      ],
+      middleware: [retry({maxRetries: 5, retryDelay: () => 10})],
     })
-    await expect(request({url: '/permafail', maxRetries: 0})).rejects.toThrow()
-    expect(attempts).toBe(1)
+    await expect(request({url: '/fail', maxRetries: 0})).rejects.toBe(fake.error)
+    expect(fake.attempts).toBe(1)
   })
 
-  it.runIf(canTestNetworkErrors)(
-    'does not retry a request with a body and no method (sent as POST)',
-    async () => {
-      let attempts = 0
-      const request = createRequester({
-        base: baseUrl,
-        httpErrors: false,
-        middleware: [
-          retry({retryDelay: () => 10}),
-          async (opts, next) => {
-            attempts++
-            return next(opts)
-          },
-        ],
-      })
-      // Fails once, then succeeds, so a retry would resolve
-      await expect(
-        request({url: `/fail?uuid=${Math.random()}&n=2`, body: {hello: 'world'}}),
-      ).rejects.toThrow()
-      expect(attempts).toBe(1)
-    },
-  )
+  it('does not retry a request with a body and no method (sent as POST)', async () => {
+    const fake = createFailingFetch(1)
+    const request = createRequester({
+      base: baseUrl,
+      fetch: fake.fetch,
+      httpErrors: false,
+      middleware: [retry({retryDelay: () => 10})],
+    })
+    await expect(request({url: '/fail', body: {hello: 'world'}})).rejects.toBe(fake.error)
+    expect(fake.attempts).toBe(1)
+  })
 
-  it.runIf(canTestNetworkErrors)(
-    'per-request maxRetries below instance cap is honored',
-    async () => {
-      let attempts = 0
-      const request = createRequester({
-        base: baseUrl,
-        httpErrors: false,
-        middleware: [
-          retry({maxRetries: 5, retryDelay: () => 10}),
-          async (opts, next) => {
-            attempts++
-            return next(opts)
-          },
-        ],
-      })
-      await expect(request({url: '/permafail', maxRetries: 1})).rejects.toThrow()
-      expect(attempts).toBe(2)
-    },
-  )
+  it('per-request maxRetries below instance cap is honored', async () => {
+    const fake = createFailingFetch()
+    const request = createRequester({
+      base: baseUrl,
+      fetch: fake.fetch,
+      httpErrors: false,
+      middleware: [retry({maxRetries: 5, retryDelay: () => 10})],
+    })
+    await expect(request({url: '/fail', maxRetries: 1})).rejects.toBe(fake.error)
+    expect(fake.attempts).toBe(2)
+  })
 
-  it.runIf(canTestNetworkErrors)(
-    'per-request maxRetries above instance cap is honored',
-    async () => {
-      const request = createRequester({
-        base: baseUrl,
-        httpErrors: false,
-        middleware: [retry({maxRetries: 1, retryDelay: () => 10})],
-      })
-      // Succeeds on the 4th attempt — beyond the instance cap of 1 retry (2 attempts)
-      const res = await request({url: `/fail?uuid=${Math.random()}&n=4`, maxRetries: 3})
-      expect(res.status).toBe(200)
-    },
-  )
+  it('per-request maxRetries above instance cap is honored', async () => {
+    const fake = createFailingFetch()
+    const request = createRequester({
+      base: baseUrl,
+      fetch: fake.fetch,
+      httpErrors: false,
+      middleware: [retry({maxRetries: 1, retryDelay: () => 10})],
+    })
+    await expect(request({url: '/fail', maxRetries: 3})).rejects.toBe(fake.error)
+    expect(fake.attempts).toBe(4)
+  })
 
-  it.runIf(canTestNetworkErrors)(
-    'falls back to construction config when no per-request maxRetries',
-    async () => {
-      let attempts = 0
-      const request = createRequester({
-        base: baseUrl,
-        httpErrors: false,
-        middleware: [
-          retry({maxRetries: 2, retryDelay: () => 10}),
-          async (opts, next) => {
-            attempts++
-            return next(opts)
-          },
-        ],
-      })
-      await expect(request('/permafail')).rejects.toThrow()
-      expect(attempts).toBe(3)
-    },
-  )
+  it('falls back to construction config when no per-request maxRetries', async () => {
+    const fake = createFailingFetch()
+    const request = createRequester({
+      base: baseUrl,
+      fetch: fake.fetch,
+      httpErrors: false,
+      middleware: [retry({maxRetries: 2, retryDelay: () => 10})],
+    })
+    await expect(request('/fail')).rejects.toBe(fake.error)
+    expect(fake.attempts).toBe(3)
+  })
 
   it('does not retry HTTP errors by default', async () => {
     let attempts = 0
     const request = createRequester({
       base: baseUrl,
       middleware: [
+        retry({retryDelay: () => 10}),
         async (opts, next) => {
           attempts++
           return next(opts)
         },
-        retry({retryDelay: () => 10}),
       ],
     })
-    await expect(request('/status?code=500')).rejects.toThrow()
+    await expect(request('/status?code=500')).rejects.toMatchObject({
+      name: 'HttpError',
+      status: 500,
+    })
     expect(attempts).toBe(1)
   })
 
-  it.runIf(canTestNetworkErrors)('custom shouldRetry', async () => {
-    let attemptsSeen = 0
+  it('custom shouldRetry', async () => {
+    const fake = createFailingFetch()
+    const attemptsSeen: number[] = []
     const request = createRequester({
       base: baseUrl,
+      fetch: fake.fetch,
       httpErrors: false,
       middleware: [
         retry({
           retryDelay: () => 10,
           shouldRetry: (_error, attemptNumber) => {
-            attemptsSeen = attemptNumber + 1
+            attemptsSeen.push(attemptNumber)
             return attemptNumber < 1
           },
         }),
       ],
     })
-    await expect(request('/permafail')).rejects.toThrow()
-    expect(attemptsSeen).toBe(2)
+    await expect(request('/fail')).rejects.toBe(fake.error)
+    expect(attemptsSeen).toEqual([0, 1])
+    expect(fake.attempts).toBe(2)
   })
 
-  it.runIf(canTestNetworkErrors)('exponential backoff timing', async () => {
+  it('waits for custom retry delays', async () => {
+    const fake = createFailingFetch(3)
     const delays: number[] = []
     const request = createRequester({
       base: baseUrl,
+      fetch: fake.fetch,
       httpErrors: false,
       middleware: [
         retry({
@@ -179,37 +170,39 @@ describe('retry middleware', {timeout: 15000}, () => {
       ],
     })
     const start = Date.now()
-    const res = await request(`/fail?uuid=${Math.random()}&n=4`)
+    const res = await request('/fail')
     const elapsed = Date.now() - start
     expect(res.status).toBe(200)
-    expect(delays).toHaveLength(3)
+    expect(delays).toEqual([50, 100, 150])
+    expect(fake.attempts).toBe(4)
     // 50 + 100 + 150 = 300ms minimum
     expect(elapsed).toBeGreaterThanOrEqual(250)
   })
 
-  it.runIf(canTestNetworkErrors)('aborts during retry sleep when signal is aborted', async () => {
+  it('aborts during retry sleep when signal is aborted', async () => {
+    const fake = createFailingFetch()
     const controller = new AbortController()
-    let attempts = 0
+    const reason = new Error('cancelled')
+    let delays = 0
     const request = createRequester({
       base: baseUrl,
+      fetch: fake.fetch,
       httpErrors: false,
       middleware: [
-        async (opts, next) => {
-          attempts++
-          return next(opts)
-        },
-        retry({retryDelay: () => 5000}),
+        retry({
+          retryDelay: () => {
+            delays++
+            // Abort after retry has installed its sleep's abort listener.
+            queueMicrotask(() => controller.abort(reason))
+            return 5000
+          },
+        }),
       ],
     })
 
-    const promise = request({url: '/permafail', signal: controller.signal})
-    // Wait long enough for first attempt to fail and retry sleep to start
-    await new Promise((r) => setTimeout(r, 200))
-    controller.abort()
-
-    await expect(promise).rejects.toThrow()
-    // Should have made only 1 attempt — abort during sleep prevents second attempt
-    expect(attempts).toBe(1)
+    await expect(request({url: '/fail', signal: controller.signal})).rejects.toBe(reason)
+    expect(delays).toBe(1)
+    expect(fake.attempts).toBe(1)
   })
 
   it('getRetryDelay returns exponential backoff with jitter', () => {
@@ -222,91 +215,85 @@ describe('retry middleware', {timeout: 15000}, () => {
     expect(delay2).toBeLessThan(500)
   })
 
-  it.runIf(canTestNetworkErrors)('uses default retryDelay when none is provided', async () => {
+  it('uses default retryDelay when none is provided', async () => {
+    const fake = createFailingFetch(1)
     const request = createRequester({
       base: baseUrl,
+      fetch: fake.fetch,
       httpErrors: false,
       middleware: [retry({maxRetries: 1})],
     })
-    const res = await request(`/fail?uuid=${Math.random()}&n=1`)
+    const start = Date.now()
+    const res = await request('/fail')
+    const elapsed = Date.now() - start
     expect(res.status).toBe(200)
+    expect(fake.attempts).toBe(2)
+    expect(elapsed).toBeGreaterThanOrEqual(90)
   })
 
-  it.runIf(canTestNetworkErrors)('rejects immediately when signal is already aborted', async () => {
+  it('rejects immediately when signal is already aborted', async () => {
+    const fake = createFailingFetch()
     const controller = new AbortController()
-    controller.abort('cancelled')
+    const reason = new Error('cancelled')
+    controller.abort(reason)
     const request = createRequester({
       base: baseUrl,
+      fetch: fake.fetch,
       httpErrors: false,
       middleware: [retry({retryDelay: () => 5000})],
     })
-    await expect(request({url: '/permafail', signal: controller.signal})).rejects.toThrow()
+    await expect(request({url: '/fail', signal: controller.signal})).rejects.toBe(reason)
+    expect(fake.attempts).toBe(1)
   })
 
-  it.runIf(canTestNetworkErrors)('does not retry POST by default', async () => {
+  it('does not retry POST by default', async () => {
+    const fake = createFailingFetch(1)
     const request = createRequester({
       base: baseUrl,
+      fetch: fake.fetch,
       httpErrors: false,
       middleware: [retry({retryDelay: () => 10})],
     })
-    await expect(
-      request({url: `/fail?uuid=${Math.random()}&n=2`, method: 'POST', body: 'hello'}),
-    ).rejects.toThrow()
+    await expect(request({url: '/fail', method: 'POST', body: 'hello'})).rejects.toBe(fake.error)
+    expect(fake.attempts).toBe(1)
   })
 
-  it.runIf(canTestNetworkErrors)('retries HEAD requests on network error', async () => {
-    let attempts = 0
+  it('retries HEAD requests on network error', async () => {
+    const fake = createFailingFetch(1)
     const request = createRequester({
       base: baseUrl,
+      fetch: fake.fetch,
       httpErrors: false,
-      middleware: [
-        retry({retryDelay: () => 50}),
-        async (opts, next) => {
-          attempts++
-          return next(opts)
-        },
-      ],
+      middleware: [retry({retryDelay: () => 50})],
     })
-    const res = await request({url: `/fail?uuid=${Math.random()}&n=2`, method: 'HEAD'})
+    const res = await request({url: '/fail', method: 'HEAD'})
     expect(res.status).toBe(200)
-    expect(attempts).toBeGreaterThan(1)
+    expect(fake.attempts).toBe(2)
   })
 
-  it.runIf(canTestNetworkErrors)('retries when method is lowercase "get"', async () => {
-    let attempts = 0
+  it('retries when method is lowercase "get"', async () => {
+    const fake = createFailingFetch(1)
     const request = createRequester({
       base: baseUrl,
+      fetch: fake.fetch,
       httpErrors: false,
-      middleware: [
-        retry({retryDelay: () => 50}),
-        async (opts, next) => {
-          attempts++
-          return next(opts)
-        },
-      ],
+      middleware: [retry({retryDelay: () => 50})],
     })
-    const res = await request({url: `/fail?uuid=${Math.random()}&n=2`, method: 'get'})
+    const res = await request({url: '/fail', method: 'get'})
     expect(res.status).toBe(200)
-    expect(attempts).toBeGreaterThan(1)
+    expect(fake.attempts).toBe(2)
   })
 
-  it.runIf(canTestNetworkErrors)('does not retry lowercase "post"', async () => {
-    let attempts = 0
+  it('does not retry lowercase "post"', async () => {
+    const fake = createFailingFetch(1)
     const request = createRequester({
       base: baseUrl,
+      fetch: fake.fetch,
       httpErrors: false,
-      middleware: [
-        retry({retryDelay: () => 10}),
-        async (opts, next) => {
-          attempts++
-          return next(opts)
-        },
-      ],
+      middleware: [retry({retryDelay: () => 10})],
     })
-    await expect(
-      request({url: `/fail?uuid=${Math.random()}&n=2`, method: 'post', body: 'x'}),
-    ).rejects.toThrow()
-    expect(attempts).toBe(1)
+    await expect(request({url: '/fail', method: 'post', body: 'x'})).rejects.toBe(fake.error)
+    expect(fake.attempts).toBe(1)
   })
 
   it('retries headers timeouts with a fresh timer per attempt', async () => {
