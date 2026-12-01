@@ -40,7 +40,8 @@ export function createServer(proto: 'http' | 'https' = 'http') {
   })
 }
 
-function getResponseHandler(proto = 'http') {
+/** @internal */
+export function getResponseHandler(proto = 'http') {
   const isSecure = proto === 'https'
   return (req: http.IncomingMessage, res: http.ServerResponse, next?: () => void) => {
     // Allow cross-origin requests from browser-based test runners
@@ -188,16 +189,18 @@ function getResponseHandler(proto = 'http') {
           () => res.end(Array.from({length: 1024}, () => '.').join('.')),
           1000,
         )
-        req.on('close', () => clearTimeout(stallTimer))
+        // The request can finish while the response body is still being sent.
+        res.once('close', () => clearTimeout(stallTimer))
         break
       }
       case '/req-test/stall-after-initial-gzip':
         res.setHeader('Content-Encoding', 'gzip')
         res.writeHead(200, {'Content-Type': 'text/plain'})
         zlib.gzip(JSON.stringify(['harder', 'better', 'faster', 'stronger']), (_unused, result) => {
+          if (res.destroyed) return
           res.write(result)
           const gzTimer = setTimeout(() => res.end(), 1000)
-          req.on('close', () => clearTimeout(gzTimer))
+          res.once('close', () => clearTimeout(gzTimer))
         })
         break
       case '/req-test/delay': {
@@ -205,7 +208,7 @@ function getResponseHandler(proto = 'http') {
           () => res.end('Hello future'),
           Number(parts.searchParams.get('delay') || 1000),
         )
-        req.on('close', () => clearTimeout(delayTimer))
+        res.once('close', () => clearTimeout(delayTimer))
         break
       }
       case '/req-test/slow-body': {
@@ -215,7 +218,7 @@ function getResponseHandler(proto = 'http') {
           () => res.end('done'),
           Number(parts.searchParams.get('delay') || 1000),
         )
-        req.on('close', () => clearTimeout(slowBodyTimer))
+        res.once('close', () => clearTimeout(slowBodyTimer))
         break
       }
       case '/req-test/empty':
@@ -279,7 +282,7 @@ function getResponseHandler(proto = 'http') {
         break
       }
       case '/req-test/drip':
-        drip(req, res)
+        drip(res)
         break
       case '/req-test/remote-port':
         res.setHeader('Content-Type', 'text/plain')
@@ -304,7 +307,7 @@ function getResponseHandler(proto = 'http') {
   }
 }
 
-function drip(req: http.IncomingMessage, res: http.ServerResponse) {
+function drip(res: http.ServerResponse) {
   let iterations = 0
   let interval: ReturnType<typeof setInterval> | null = null
 
@@ -320,7 +323,7 @@ function drip(req: http.IncomingMessage, res: http.ServerResponse) {
       res.write('chunk')
     }, 50)
   }, 500)
-  req.on('close', () => {
+  res.once('close', () => {
     clearTimeout(timer)
     if (interval) clearInterval(interval)
   })
