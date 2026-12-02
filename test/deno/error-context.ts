@@ -10,7 +10,7 @@ Deno.test('real Deno network failures retain their platform detail and update on
   // Exercise Deno's normalization of the host and path in its error message.
   const url = `http://LOCALHOST:${port}/folder/../x?token=example-secret`
   let original: unknown
-  let originalMessage = ''
+  let originalDetail = ''
   let originalStack: string | undefined
   let originalCause: unknown
   let retryable = false
@@ -20,9 +20,10 @@ Deno.test('real Deno network failures retain their platform detail and update on
     } catch (error: unknown) {
       original = error
       if (error instanceof Error) {
-        originalMessage = error.message
         originalStack = error.stack
         originalCause = error.cause
+        // Deno can put the platform detail in either the message or its cause.
+        originalDetail = error.cause instanceof Error ? error.cause.message : error.message
       }
       retryable = isRetryableRequest(error, 0, options)
       throw error
@@ -34,12 +35,12 @@ Deno.test('real Deno network failures retain their platform detail and update on
   assert(error instanceof TypeError, 'Expected a real fetch failure')
   assert.equal(error, original)
   assert.equal(error.cause, originalCause)
-  assert.match(originalMessage, /error sending request for url/)
+  assert.match(originalDetail, /error sending request for url/)
   assert(
-    originalMessage.includes(new URL(url).href),
+    originalDetail.includes(new URL(url).href),
     'Deno includes the normalized URL in its detail',
   )
-  assert.equal(error.message, `HTTP GET /x failed: ${originalMessage}`)
+  assert.equal(error.message, `HTTP GET /x failed: ${originalDetail}`)
   // The target is safe, but the retained platform detail still contains query values.
   assert(error.message.includes('token=example-secret'))
   assert.equal(error.stack?.split('\n')[0], `TypeError: ${error.message}`)
