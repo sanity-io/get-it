@@ -25,4 +25,4 @@ jobs:
           cache: pnpm
           node-version: lts/*
       - run: pnpm install --frozen-lockfile
-      - uses: rexxars/bundle-stats@c8bb783559da734cbb251f66731ee5227ba41059 # v2
+      - uses: rexxars/bundle-stats@fbc602dee7144657bb1c3185c47d17f2c24b0465 # v2
