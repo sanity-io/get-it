@@ -1,5 +1,11 @@
 # get-it
 
+## 9.8.0
+
+### Minor Changes
+
+- **middleware:** expose new `errorContext` middleware ([#711](https://github.com/sanity-io/get-it/pull/711)) ([a8f5075](https://github.com/sanity-io/get-it/commit/a8f5075793c0391951671dcb3bf032724d693f44))
+
 ## 9.7.0
 
 ### Minor Changes
