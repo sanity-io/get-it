@@ -112,7 +112,7 @@
     }
   },
   "browserslist": [
-    "node >= 22.12.0",
+    "node >= 22.19.0",
     "> 0.27%",
     "not dead",
     "not op_mini all",
@@ -120,7 +120,7 @@
     "not safari < 14.1"
   ],
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.19.0"
   },
   "packageManager": "pnpm@12.14.0"
 }

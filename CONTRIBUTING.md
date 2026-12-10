@@ -15,7 +15,7 @@ If your change needs a new dependency, give the reason in the pull request. For 
 
 ## Development
 
-You need Node.js 22.12 or later, and pnpm.
+You need Node.js 22.19 or later, and pnpm.
 
 ```bash
 pnpm install

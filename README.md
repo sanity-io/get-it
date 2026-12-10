@@ -6,7 +6,7 @@
 [![Number of dependencies](https://npmx.dev/api/registry/badge/dependencies/get-it)](https://npmx.dev/package/get-it)
 [![Node versions supported](https://npmx.dev/api/registry/badge/engines/get-it)](https://npmx.dev/package/get-it)
 
-Generic HTTP request library for Node.js (>= 22.12), browsers, Deno, Bun, and edge runtimes. It is built on `fetch()`.
+Generic HTTP request library for Node.js (>= 22.19), browsers, Deno, Bun, and edge runtimes. It is built on `fetch()`.
 
 ## Features
 

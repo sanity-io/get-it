@@ -43,16 +43,13 @@ jobs:
       fail-fast: false
       matrix:
         # Run the testing suite on every supported Node.js version, on ubuntu since it's the fastest CI runner:
-        #   22.12.0 - the minimum supported version (must match the `engines` field in package.json)
+        #   22.19.0 - the minimum supported version (must match the `engines` field in package.json)
         #   24      - the active LTS release
         #   26      - the latest/current release
         include:
           - os: ubuntu-latest
             platform: Ubuntu
-            node: '22.12.0'
-            # pnpm 11 itself requires Node.js >=22.13, so install dependencies on
-            # 22.13 and switch back to 22.12.0 before building and testing.
-            installNode: '22.13'
+            node: '22.19.0'
           - os: ubuntu-latest
             platform: Ubuntu
             node: '24'
