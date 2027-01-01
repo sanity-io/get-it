@@ -29,7 +29,7 @@ jobs:
           cache: pnpm
           node-version: lts/*
       - run: pnpm install --frozen-lockfile
-      - run: npx ls-engines
+      - run: pnpm exec ls-engines
       - run: pnpm run typecheck
       - run: pnpm run build
       - run: pnpm run lint -- --quiet
@@ -81,7 +81,7 @@ jobs:
         if: matrix.installNode
         with:
           node-version: ${{ matrix.node }}
-      - run: npx ls-engines
+      - run: pnpm exec ls-engines
       # This build only exists to give the tests something to run against, and
       # publint packs the tarball with the package manager it detects (pnpm),
       # which may not run on the version under test. The `build` job publints.
